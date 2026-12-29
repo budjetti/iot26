@@ -1,0 +1,82 @@
+name: vibration-dashboard
+
+x-gateway: &gateway
+  build: ./app
+  restart: unless-stopped
+  depends_on: [influxdb]
+  extra_hosts: ["host.docker.internal:host-gateway"]
+
+x-influx-env: &influx-env
+  INFLUX_URL: http://influxdb:8086
+  INFLUX_ORG: group20
+  INFLUX_BUCKET: vibration
+  INFLUX_TOKEN: ${INFLUX_TOKEN:?copy .env.example to .env}
+
+services:
+  influxdb:
+    image: influxdb:2.7
+    restart: unless-stopped
+    ports: ["127.0.0.1:8086:8086"]
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: admin
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${ADMIN_PASSWORD:?copy .env.example to .env}
+      DOCKER_INFLUXDB_INIT_ORG: group20
+      DOCKER_INFLUXDB_INIT_BUCKET: vibration
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUX_TOKEN:?}
+    volumes: ["influx-data:/var/lib/influxdb2"]
+
+  grafana:
+    image: grafana/grafana:11.6.0
+    restart: unless-stopped
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      INFLUX_TOKEN: ${INFLUX_TOKEN:?}
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    depends_on: [influxdb]
+
+  # --- mock test ---
+  broker:
+    profiles: [mock]
+    image: eclipse-mosquitto:2.0
+    volumes: ["./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
+
+  mock:
+    profiles: [mock]
+    build: ./app
+    command: python -u mock_node.py
+    restart: unless-stopped
+    depends_on: [broker]
+    environment:
+      MQTT_HOST: broker
+      TOPIC_PREFIX: mock/node1
+
+  gateway-mock:
+    <<: *gateway
+    profiles: [mock]
+    environment:
+      <<: *influx-env
+      MQTT_HOST: broker
+      TOPIC_PREFIX: mock/node1
+      SOURCE: mock
+
+  # --- real data ---
+  gateway:
+    <<: *gateway
+    profiles: [real]
+    environment:
+      <<: *influx-env
+      MQTT_HOST: ${MQTT_HOST:-host.docker.internal}
+      MQTT_PORT: ${MQTT_PORT:-1883}
+      TOPIC_PREFIX: group20/node1
+      SOURCE: real
+      RUN_ID: ${RUN_ID:-}
+
+volumes:
+  influx-data:
+  grafana-data:

@@ -1,0 +1,12 @@
+.env
+__pycache__/
+# private data: never commit
+data/
+exports/
+*.ulg
+*.bin
+*.csv
+*.png
+scenario.json
+windows.json
+wifi_*.json
